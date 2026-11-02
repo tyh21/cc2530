@@ -75,7 +75,7 @@
 #define PL_CHANNEL      20          /* 2.4GHz ch20, 避开 WiFi 1/6/11 */
 #define PL_ADDR_GATEWAY 0x1213      /* LG213 网关 */
 #define PL_ADDR_NODE290 0x1290      /* LG290 节点 */
-#define PL_ADDR_NODEB29 0xB290      /* blozi 290 节点 */
+#define PL_ADDR_NODE420 0xB420      /* blozi 420 节点 */
 
 /* ==================== API ==================== */
 /* CRC16-CCITT (poly 0x1021, init 0xFFFF)

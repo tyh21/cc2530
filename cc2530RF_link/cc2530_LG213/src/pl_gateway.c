@@ -170,7 +170,7 @@ static void gw_rf_send_one(uint16 addr, uint8 type, uint16 seq, uint8 plen)
     }
     /* 3 连败: 计数 + 告警 */
     if (addr == PL_ADDR_NODE290) gw_290_fail++; else gw_b29_fail++;
-    uart0_puts(addr == PL_ADDR_NODE290 ? "[GW] !! 290 TX FAIL" : "[GW] !! B29 TX FAIL");
+    uart0_puts(addr == PL_ADDR_NODE290 ? "[GW] !! 290 TX FAIL" : "[GW] !! 420 TX FAIL");
     uart0_puts(" t=");
     uart0_put_hex2(type);
     uart0_puts(" s=");
@@ -192,8 +192,9 @@ static void gw_rf_send(uint8 type, uint16 seq, const uint8 __xdata *data, uint8 
     rfbuf[4 + len]     = (uint8)(crc >> 8);
     rfbuf[5 + len]     = (uint8)(crc & 0xFF);
 
-    gw_rf_send_one(PL_ADDR_NODE290, type, seq, plen);
-    gw_rf_send_one(PL_ADDR_NODEB29, type, seq, plen);
+    /* 暂时只支持 420 节点，屏蔽 290 节点以提升推图速度 */
+    /* gw_rf_send_one(PL_ADDR_NODE290, type, seq, plen); */
+    gw_rf_send_one(PL_ADDR_NODE420, type, seq, plen);
 }
 
 /* ==================== 网关主循环 ==================== */
@@ -296,12 +297,12 @@ void pl_gateway_run(void)
             uart0_puts("[GW] 290 all MAC-ACK ok\r\n");
         }
         if (gw_b29_fail != 0) {
-            uart0_puts("[GW] !! B29 unreachable, TX fail x");
+            uart0_puts("[GW] !! 420 unreachable, TX fail x");
             uart0_put_hex2((uint8)(gw_b29_fail >> 8));
             uart0_put_hex2((uint8)gw_b29_fail);
             uart0_puts("\r\n");
         } else {
-            uart0_puts("[GW] B290 all MAC-ACK ok\r\n");
+            uart0_puts("[GW] 420 all MAC-ACK ok\r\n");
         }
 
         /* ---- 4. 自显 (三色屏全刷 ~15s, 全刷自动清残影) ----
