@@ -1,0 +1,114 @@
+menu "pic_link single-C6 gateway/pusher (ESP32-C6)"
+
+    comment "--- 802.15.4 网络参数（必须与 CC2530 节点侧一致）---"
+
+    config PL_CHANNEL
+        int "802.15.4 channel"
+        range 11 26
+        default 20
+        help
+            2.4GHz 802.15.4 信道。CC2530 节点用的是 ch20 (2445 MHz)。
+
+    config PL_PAN_ID
+        hex "PAN ID"
+        default 0xCAFE
+        help
+            BasicRF 里 rf.panId。
+
+    config PL_ADDR_GATEWAY
+        hex "This C6 gateway short address"
+        default 0x1213
+        help
+            本机（C6）的 802.15.4 短地址，填 CC2530 网关原本的地址 0x1213。
+
+    config PL_NODE_ADDR_1
+        hex "Target node 1 short address (0 = unused)"
+        default 0xB420
+        help
+            向下转发的目标节点短地址。默认只发给 420 节点 0xB420；
+            要同时发给别的节点就把 2/3/4 填上（0 表示未用）。
+            例：blozi290 = 0xB290，LG290 = 0x1290。
+
+    config PL_NODE_ADDR_2
+        hex "Target node 2 short address (0 = unused)"
+        default 0x0
+
+    config PL_NODE_ADDR_3
+        hex "Target node 3 short address (0 = unused)"
+        default 0x0
+
+    config PL_NODE_ADDR_4
+        hex "Target node 4 short address (0 = unused)"
+        default 0x0
+
+    comment "--- 射频 ---"
+
+    config PL_TX_POWER_DBM
+        int "802.15.4 TX power (dBm)"
+        range -24 20
+        default 0
+
+    comment "--- 控制台 / 收图串口（收图帧和命令都用这一路）---"
+
+    choice PL_LINK_TRANSPORT
+        prompt "Console / image upload transport"
+        default PL_LINK_UART0
+        help
+            PC 网页/控制台与 C6 通信的物理通道。
+
+        config PL_LINK_UART0
+            bool "UART0 (GPIO16 TX / GPIO17 RX, board USB-UART CH343)"
+            help
+                ESP32-C6-DevKitC-1 的 CH343 USB-UART 口（VID 1A86:55D3），
+                IDF 默认控制台口，printf 直接走这里。
+
+        config PL_LINK_USBJTAG
+            bool "USB Serial/JTAG (GPIO12/13, VID 303A:1001)"
+            help
+                ESP32-C6 芯片自带的 USB Serial/JTAG 口。
+    endchoice
+
+    comment "--- 本地推图（内嵌演示图）---"
+
+    config PL_CHUNK_PACE_MS
+        int "DATA chunk pacing delay (ms)"
+        range 0 200
+        default 25
+        help
+            CC2530 节点单线程：每收一包要写 Flash，射频只有 1 个接收缓冲。
+            单 C6 本地推图/网页直连没有 115200 串口的限速，直接连发会太快，
+            节点来不及处理 → 后续 DATA 把单缓冲冲掉 → END 校验失败 → 报错黑屏。
+            2026-12-24 实测：25ms 稳定（配合 PL_START_WAIT_MS=1500、PL_DATA_REPEAT=2
+            连续推 6 次全部出图）；节拍低于 20ms 或过高反而不稳。
+
+    config PL_START_WAIT_MS
+        int "START wait (ms): after RF START, delay before UART ACK"
+        range 0 5000
+        default 1500
+        help
+            节点收到 START 后要先擦 4 个 4KB Flash 扇区，这期间收不了 DATA。
+            等节点擦完再回 UART ACK（上位机收到 ACK 才开始发 DATA）。
+            节点电池亏电或擦写慢时可加大；过大只是浪费一点时间。
+
+    config PL_DATA_REPEAT
+        int "DATA blind repeat count (1..8)"
+        range 1 8
+        default 2
+        help
+            每块 DATA 在节点侧把 RF 重发几次（节点有 rx_map 去重位图，重复包
+            被安全忽略）。单块偶发丢失时，重发能显著提高整图成功率。
+            实测：1 时约一半成功，2 时连续 6 次全出图。
+
+    config PL_RETRIES
+        int "Whole image retry count (self push)"
+        default 3
+        help
+            本地推图（演示图 / 控制台 p）失败后整图重传的次数。
+
+    config PL_AUTO_PUSH
+        bool "Auto push demo image after boot"
+        default y
+        help
+            上电后 2 秒自动把内嵌演示图推一遍（START -> DATA x157 -> END）。
+
+endmenu

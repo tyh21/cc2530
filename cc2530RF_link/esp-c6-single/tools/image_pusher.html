@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>pic_link 图片推图 — ESP32-C6 → CC2530</title>
+<style>
+  :root{
+    --bg:#0e1621; --card:#17222f; --line:#26384b; --ink:#e8f0f8; --muted:#93a6bb;
+    --acc:#3ea6ff; --ok:#3ddc84; --err:#ff6b6b; --warn:#ffcc66;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Microsoft YaHei","Segoe UI",system-ui,sans-serif}
+  header{padding:14px 22px;border-bottom:1px solid var(--line)}
+  header h1{font-size:18px;margin:0}
+  header small{color:var(--muted);font-weight:400;margin-left:8px}
+  main{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:14px 22px;max-width:1500px;margin:0 auto}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px}
+  .card h2{font-size:15px;margin:0 0 10px;color:#cfe4f7}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+  button{background:#223549;color:var(--ink);border:1px solid #35516b;border-radius:8px;padding:6px 12px;cursor:pointer;font-size:13px}
+  button:hover:not(:disabled){border-color:var(--acc)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primary{background:#1d5c94;border-color:#2f7fc2}
+  select,input[type=number]{background:#0f1a26;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+  input[type=range]{width:110px;vertical-align:middle}
+  .muted{color:var(--muted);font-size:12px}
+  #dropzone{border:1px dashed #3a5570;border-radius:10px;padding:10px 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  #dropzone.drag{border-color:var(--acc);background:#152535}
+  canvas{display:block;max-width:100%;border:1px solid var(--line);border-radius:6px;background:#0b1119}
+  #edit{margin-top:6px}
+  #preview{width:400px;max-width:100%;image-rendering:pixelated}
+  #log{background:#0a1018;border:1px solid var(--line);border-radius:8px;height:230px;overflow:auto;padding:8px 10px;
+       white-space:pre-wrap;word-break:break-all;font:12px/1.45 Consolas,"Courier New",monospace;color:#b9d0e4}
+  progress{width:100%;height:12px;margin:8px 0 4px}
+  #pushState{min-height:20px}
+  a{color:var(--acc)}
+  .pill{display:inline-block;padding:1px 8px;border-radius:9px;border:1px solid var(--line);font-size:12px}
+  .pill.ok{border-color:var(--ok);color:var(--ok)}
+  .pill.bad{border-color:var(--err);color:var(--err)}
+  @media (max-width:1050px){ main{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<header>
+  <h1>pic_link 图片推图 <small>ESP32-C6（esp-c6-single）→ CC2530 价签 · 400×300 黑白 · 15000 B</small></h1>
+</header>
+
+<main>
+  <!-- ① 选图 / 裁剪 / 旋转 -->
+  <section class="card">
+    <h2>① 选择图片 · 裁剪 · 旋转</h2>
+    <div id="dropzone">
+      <input type="file" id="file" accept="image/*">
+      <span class="muted" id="fileName">未选择图片（也可以把图片拖到这里）</span>
+    </div>
+    <div class="row">
+      <button id="rotL">↺ 逆时针 90°</button>
+      <button id="rotR">↻ 顺时针 90°</button>
+      <button id="rot180">旋转 180°</button>
+      <button id="cropReset">重置裁剪框</button>
+    </div>
+    <canvas id="edit" width="720" height="540"></canvas>
+    <div class="muted" id="cropInfo">—</div>
+    <div class="muted">裁剪框固定 4:3（映射到 400×300）。拖动框内移动，拖四角缩放。</div>
+  </section>
+
+  <!-- ② 黑白处理 / 预览 -->
+  <section class="card">
+    <h2>② 黑白处理 · 400×300 预览</h2>
+    <div class="row">
+      <label>处理方式
+        <select id="mode">
+          <option value="fs">Floyd–Steinberg 抖动</option>
+          <option value="thr">固定阈值（不抖动）</option>
+        </select>
+      </label>
+      <label>阈值 <input id="thr" type="range" min="0" max="255" value="128"><span id="thrVal">128</span></label>
+    </div>
+    <div class="row">
+      <label>对比度 <input id="contrast" type="range" min="50" max="200" value="100"><span id="contrastVal">100%</span></label>
+      <label>亮度 <input id="bright" type="range" min="-80" max="80" value="0"><span id="brightVal">0</span></label>
+    </div>
+    <canvas id="preview" width="400" height="300"></canvas>
+    <div class="muted" id="bitmapInfo">—</div>
+    <div class="row"><a id="dl" download="image_400x300.bin" style="display:none">下载 .bin（15000 字节位图）</a></div>
+  </section>
+
+  <!-- ③ 推图 -->
+  <section class="card" style="grid-column:1/-1">
+    <h2>③ 推图到价签</h2>
+    <div class="row">
+      <button id="btnConnect" class="primary">连接 C6 串口（USB）</button>
+      <button id="btnPush" disabled>推图到价签</button>
+      <span class="pill" id="connState">未连接</span>
+    </div>
+    <progress id="prog" max="157" value="0"></progress>
+    <div id="pushState" class="muted">流程：START → DATA×157（逐块停等 ACK）→ END → C6 用 802.15.4 推给 CC2530 节点。</div>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<script>
+(() => {
+'use strict';
+
+/* ============================================================================
+ * 常量（与 s3_pusher/main/pl_proto.h 一致）
+ * ========================================================================== */
+const OUT_W = 400, OUT_H = 300, OUT_BYTES = OUT_W * OUT_H / 8;   // 15000
+const CHUNK = 96, N_CHUNKS = Math.ceil(OUT_BYTES / CHUNK);        // 157
+const SYNC_H = 0xA5, SYNC_L = 0x5A;
+const T_START = 0x01, T_DATA = 0x02, T_END = 0x03;
+const T_ACK = 0x80, T_NAK = 0x81;
+
+const $ = id => document.getElementById(id);
+const editCv = $('edit'), editCtx = editCv.getContext('2d');
+const prevCv = $('preview'), prevCtx = prevCv.getContext('2d');
+const EW = editCv.width, EH = editCv.height;
+
+/* ============================================================================
+ * 图片编辑状态
+ * ========================================================================== */
+let img = null;          // 原始 HTMLImageElement
+let rotCv = null;        // 旋转后的图像 canvas
+let rotation = 0;        // 0/90/180/270（顺时针）
+let crop = null;         // {x,y,w,h} 在 rotCv 的像素坐标里，w:h = 4:3
+let curBits = null;      // Uint8Array(15000) 当前位图
+let viewScale = 1, viewOffX = 0, viewOffY = 0;
+
+/* ---------------- 工具 ---------------- */
+const clamp = (v, a, b) => v < a ? a : (v > b ? b : v);
+
+function crc16(buf) {
+  let c = 0xFFFF;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i] << 8;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 0x8000) ? (((c << 1) ^ 0x1021) & 0xFFFF) : ((c << 1) & 0xFFFF);
+    }
+  }
+  return c & 0xFFFF;
+}
+
+function makeFrame(type, payload) {
+  const n = payload.length;
+  const f = new Uint8Array(4 + 1 + n + 2);
+  f[0] = SYNC_H; f[1] = SYNC_L;
+  f[2] = (n >> 8) & 0xFF; f[3] = n & 0xFF;
+  f[4] = type;
+  f.set(payload, 5);
+  const c = crc16(f.subarray(4, 5 + n));
+  f[5 + n] = (c >> 8) & 0xFF;
+  f[6 + n] = c & 0xFF;
+  return f;
+}
+
+/* ---------------- 载入图片 ---------------- */
+function loadImageFile(file) {
+  if (!file || !file.type.startsWith('image/')) {
+    alert('请选择图片文件');
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  const im = new Image();
+  im.onload = () => {
+    img = im;
+    rotation = 0;
+    $('fileName').textContent = file.name + '  (' + im.naturalWidth + '×' + im.naturalHeight + ')';
+    rebuildRotated();
+    URL.revokeObjectURL(url);
+  };
+  im.onerror = () => { alert('图片加载失败'); URL.revokeObjectURL(url); };
+  im.src = url;
+}
+
+/* ---------------- 旋转 ---------------- */
+function rebuildRotated() {
+  if (!img) return;
+  const iw = img.naturalWidth, ih = img.naturalHeight;
+  const rw = (rotation % 180 === 0) ? iw : ih;
+  const rh = (rotation % 180 === 0) ? ih : iw;
+  const c = document.createElement('canvas');
+  c.width = rw; c.height = rh;
+  const x = c.getContext('2d');
+  x.fillStyle = '#ffffff';
+  x.fillRect(0, 0, rw, rh);
+  x.save();
+  switch (rotation) {
+    case 0:   break;
+    case 90:  x.translate(rw, 0); x.rotate(Math.PI / 2); break;
+    case 180: x.translate(rw, rh); x.rotate(Math.PI); break;
+    case 270: x.translate(0, rh); x.rotate(-Math.PI / 2); break;
+  }
+  x.drawImage(img, 0, 0);
+  x.restore();
+  rotCv = c;
+  resetCrop();
+}
+
+/* 默认裁剪框：旋转后图像里取最大的 4:3 居中框 */
+function resetCrop() {
+  if (!rotCv) return;
+  const rw = rotCv.width, rh = rotCv.height;
+  let w = rw, h = w * 3 / 4;
+  if (h > rh) { h = rh; w = h * 4 / 3; }
+  crop = { x: Math.round((rw - w) / 2), y: Math.round((rh - h) / 2),
+           w: Math.round(w), h: Math.round(w * 3 / 4) };
+  fitView();
+  drawEdit();
+  updatePreview();
+}
+
+function fitView() {
+  if (!rotCv) return;
+  viewScale = Math.min(EW / rotCv.width, EH / rotCv.height);
+  viewOffX = (EW - rotCv.width * viewScale) / 2;
+  viewOffY = (EH - rotCv.height * viewScale) / 2;
+}
+
+/* ---------------- 编辑画布绘制 ---------------- */
+function drawEdit() {
+  editCtx.fillStyle = '#0b1119';
+  editCtx.fillRect(0, 0, EW, EH);
+  if (!rotCv) {
+    editCtx.fillStyle = '#5d7a95';
+    editCtx.font = '16px "Microsoft YaHei", sans-serif';
+    editCtx.textAlign = 'center';
+    editCtx.fillText('请先在上方选择一张图片', EW / 2, EH / 2);
+    return;
+  }
+  const dw = rotCv.width * viewScale, dh = rotCv.height * viewScale;
+  editCtx.imageSmoothingEnabled = true;
+  editCtx.drawImage(rotCv, viewOffX, viewOffY, dw, dh);
+
+  if (!crop) return;
+  const x = viewOffX + crop.x * viewScale;
+  const y = viewOffY + crop.y * viewScale;
+  const w = crop.w * viewScale, h = crop.h * viewScale;
+
+  /* 框外压暗 */
+  editCtx.fillStyle = 'rgba(3,8,14,0.62)';
+  editCtx.fillRect(viewOffX, viewOffY, dw, y - viewOffY);
+  editCtx.fillRect(viewOffX, y + h, dw, viewOffY + dh - (y + h));
+  editCtx.fillRect(viewOffX, y, x - viewOffX, h);
+  editCtx.fillRect(x + w, y, viewOffX + dw - (x + w), h);
+
+  /* 边框 + 三分线 */
+  editCtx.strokeStyle = '#3ea6ff';
+  editCtx.lineWidth = 2;
+  editCtx.strokeRect(x, y, w, h);
+  editCtx.strokeStyle = 'rgba(62,166,255,0.45)';
+  editCtx.lineWidth = 1;
+  editCtx.beginPath();
+  editCtx.moveTo(x + w / 3, y); editCtx.lineTo(x + w / 3, y + h);
+  editCtx.moveTo(x + w * 2 / 3, y); editCtx.lineTo(x + w * 2 / 3, y + h);
+  editCtx.moveTo(x, y + h / 3); editCtx.lineTo(x + w, y + h / 3);
+  editCtx.moveTo(x, y + h * 2 / 3); editCtx.lineTo(x + w, y + h * 2 / 3);
+  editCtx.stroke();
+
+  /* 四角手柄 */
+  const hs = 6;
+  const corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  editCtx.fillStyle = '#ffffff';
+  for (const [cx, cy] of corners) {
+    editCtx.fillRect(cx - hs, cy - hs, hs * 2, hs * 2);
+    editCtx.strokeStyle = '#3ea6ff';
+    editCtx.lineWidth = 2;
+    editCtx.strokeRect(cx - hs, cy - hs, hs * 2, hs * 2);
+  }
+
+  $('cropInfo').textContent =
+    '裁剪 ' + Math.round(crop.w) + '×' + Math.round(crop.h) +
+    ' px @ (' + Math.round(crop.x) + ',' + Math.round(crop.y) + ')  →  输出 400×300（' +
+    (crop.w / crop.h).toFixed(2) + ':1）';
+}
+
+/* ---------------- 鼠标/触摸交互 ---------------- */
+let drag = null;
+
+function evToView(e) {
+  const r = editCv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * EW / r.width,
+           y: (e.clientY - r.top) * EH / r.height };
+}
+function viewToImg(p) {
+  return { x: (p.x - viewOffX) / viewScale, y: (p.y - viewOffY) / viewScale };
+}
+
+function hitTest(pv) {
+  if (!crop) return null;
+  const x = viewOffX + crop.x * viewScale, y = viewOffY + crop.y * viewScale;
+  const w = crop.w * viewScale, h = crop.h * viewScale;
+  const cs = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  for (let i = 0; i < 4; i++) {
+    if (Math.abs(pv.x - cs[i][0]) <= 12 && Math.abs(pv.y - cs[i][1]) <= 12) {
+      return { mode: 'resize', corner: i };
+    }
+  }
+  if (pv.x >= x && pv.x <= x + w && pv.y >= y && pv.y <= y + h) {
+    return { mode: 'move' };
+  }
+  return null;
+}
+
+editCv.addEventListener('pointerdown', e => {
+  if (!rotCv || !crop) return;
+  const pv = evToView(e);
+  const hit = hitTest(pv);
+  if (!hit) return;
+  e.preventDefault();
+  editCv.setPointerCapture(e.pointerId);
+  drag = { mode: hit.mode, corner: hit.corner,
+           startPi: viewToImg(pv), startCrop: Object.assign({}, crop) };
+});
+
+editCv.addEventListener('pointermove', e => {
+  const pv = evToView(e);
+  if (!drag) {
+    const hit = hitTest(pv);
+    editCv.style.cursor = !hit ? 'default' : (hit.mode === 'move' ? 'move' : 'nwse-resize');
+    return;
+  }
+  const pi = viewToImg(pv);
+  const c = drag.startCrop;
+
+  if (drag.mode === 'move') {
+    crop.x = clamp(Math.round(c.x + pi.x - drag.startPi.x), 0, Math.round(rotCv.width - c.w));
+    crop.y = clamp(Math.round(c.y + pi.y - drag.startPi.y), 0, Math.round(rotCv.height - c.h));
+    crop.w = c.w; crop.h = c.h;
+  } else {
+    /* 角拖拽：对角固定，按 4:3 缩放 */
+    const corner = drag.corner;
+    const anchorX = (corner === 0 || corner === 3) ? c.x + c.w : c.x;
+    const anchorY = (corner === 0 || corner === 1) ? c.y + c.h : c.y;
+    const dx = Math.abs(pi.x - anchorX);
+    const dy = Math.abs(pi.y - anchorY);
+    let w = Math.max(dx, dy * 4 / 3);
+    const maxW = (anchorX === c.x) ? (rotCv.width - anchorX) : anchorX;
+    const maxH = (anchorY === c.y) ? (rotCv.height - anchorY) : anchorY;
+    w = Math.min(w, maxW, maxH * 4 / 3);
+    w = Math.max(w, 24);
+    const h = w * 3 / 4;
+    const x = (anchorX === c.x) ? anchorX : anchorX - w;
+    const y = (anchorY === c.y) ? anchorY : anchorY - h;
+    crop = { x: Math.round(clamp(x, 0, rotCv.width - w)), y: Math.round(clamp(y, 0, rotCv.height - h)),
+             w: Math.round(w), h: Math.round(h) };
+  }
+  drawEdit();
+  updatePreview();
+});
+
+function endDrag(e) {
+  if (drag) { drag = null; try { editCv.releasePointerCapture(e.pointerId); } catch (err) {} }
+}
+editCv.addEventListener('pointerup', endDrag);
+editCv.addEventListener('pointercancel', endDrag);
+
+/* ============================================================================
+ * 位图生成（灰度 → 对比度/亮度 → 抖动/阈值 → 1bit 打包）
+ * ========================================================================== */
+function updatePreview() {
+  if (!rotCv || !crop) return;
+
+  /* 1) 选中区域缩放绘制到 400×300 */
+  const c = document.createElement('canvas');
+  c.width = OUT_W; c.height = OUT_H;
+  const x = c.getContext('2d');
+  x.imageSmoothingEnabled = true;
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(rotCv, crop.x, crop.y, crop.w, crop.h, 0, 0, OUT_W, OUT_H);
+  const data = x.getImageData(0, 0, OUT_W, OUT_H).data;
+
+  /* 2) 灰度 + 对比度 + 亮度 */
+  const contrast = (+$('contrast').value) / 100;
+  const bright = +$('bright').value;
+  const thr = +$('thr').value;
+  const gray = new Float32Array(OUT_W * OUT_H);
+  for (let i = 0, j = 0; i < gray.length; i++, j += 4) {
+    let g = 0.299 * data[j] + 0.587 * data[j + 1] + 0.114 * data[j + 2];
+    g = (g - 128) * contrast + 128 + bright;
+    gray[i] = clamp(g, 0, 255);
+  }
+
+  const black = new Uint8Array(OUT_W * OUT_H);
+  const mode = $('mode').value;
+
+  if (mode === 'thr') {
+    for (let i = 0; i < gray.length; i++) black[i] = gray[i] < thr ? 1 : 0;
+  } else {
+    /* Floyd–Steinberg 抖动（误差扩散） */
+    const g = Float32Array.from(gray);
+    for (let y = 0; y < OUT_H; y++) {
+      for (let x0 = 0; x0 < OUT_W; x0++) {
+        const i = y * OUT_W + x0;
+        const old = g[i];
+        const isBlack = old < thr;
+        black[i] = isBlack ? 1 : 0;
+        const err = old - (isBlack ? 0 : 255);
+        if (x0 + 1 < OUT_W)              g[i + 1]      += err * 7 / 16;
+        if (y + 1 < OUT_H) {
+          if (x0 > 0)                    g[i - 1 + OUT_W] += err * 3 / 16;
+          g[i + OUT_W]                  += err * 5 / 16;
+          if (x0 + 1 < OUT_W)            g[i + 1 + OUT_W] += err * 1 / 16;
+        }
+      }
+    }
+  }
+
+  /* 3) 打包：行优先，MSB first，bit=1 黑 */
+  const bytes = new Uint8Array(OUT_BYTES);
+  for (let i = 0; i < OUT_BYTES; i++) {
+    let b = 0;
+    for (let k = 0; k < 8; k++) {
+      const p = i * 8 + k;
+      if (p < OUT_W * OUT_H && black[p]) b |= 0x80 >> k;
+    }
+    bytes[i] = b;
+  }
+  curBits = bytes;
+
+  /* 4) 预览画到 preview canvas */
+  const id = prevCtx.createImageData(OUT_W, OUT_H);
+  for (let p = 0; p < OUT_W * OUT_H; p++) {
+    const v = black[p] ? 0 : 255;
+    id.data[p * 4] = v; id.data[p * 4 + 1] = v; id.data[p * 4 + 2] = v; id.data[p * 4 + 3] = 255;
+  }
+  prevCtx.putImageData(id, 0, 0);
+
+  /* 5) 信息 + 下载 */
+  const crc = crc16(bytes);
+  const nBlack = black.reduce((a, b) => a + b, 0);
+  $('bitmapInfo').textContent =
+    '位图: 400×300 · ' + OUT_BYTES + ' 字节 · ' + N_CHUNKS + ' 块 × ' + CHUNK + 'B (末块 24B) · 整图 CRC 0x' +
+    crc.toString(16).toUpperCase().padStart(4, '0') + ' · 黑像素 ' + nBlack + ' / ' + (OUT_W * OUT_H);
+
+  const dl = $('dl');
+  if (dl._url) URL.revokeObjectURL(dl._url);
+  dl._url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+  dl.href = dl._url;
+  dl.style.display = 'inline';
+
+  $('btnPush').disabled = !(serialWriter && curBits);
+}
+
+/* ============================================================================
+ * Web Serial：连接、协议解析、发送
+ * ========================================================================== */
+let serialPort = null, serialWriter = null, serialReader = null;
+let rxPend = [];            // 未解析的字节
+let textLine = '';          // 文本行缓冲（C6 的 printf 输出）
+let c6Ready = false;        // 是否看到 "C6> " 提示
+let ackWaiters = [];        // [{seq, resolve, timer}]
+let textDecoder = new TextDecoder('utf-8');
+const textEncoder = new TextEncoder();
+let busy = false;
+
+/* ---------------- 日志 ---------------- */
+function appendLog(s) {
+  const el = $('log');
+  el.textContent += s;
+  if (el.textContent.length > 60000) el.textContent = el.textContent.slice(-40000);
+  el.scrollTop = el.scrollHeight;
+}
+function setConn(txt, cls) {
+  const el = $('connState');
+  el.textContent = txt;
+  el.className = 'pill' + (cls ? ' ' + cls : '');
+}
+function setPushState(txt) { $('pushState').textContent = txt; }
+
+/* ---------------- 文本输出处理 ---------------- */
+function feedText(bytes) {
+  const s = textDecoder.decode(Uint8Array.from(bytes), { stream: true });
+  for (const ch of s) {
+    if (ch === '\n') {
+      appendLog(textLine + '\n');
+      if (textLine.includes('C6> ')) c6Ready = true;
+      textLine = '';
+    } else if (ch === '\r') {
+      /* C6 进度用 \r 覆盖同一行：忽略 */
+    } else {
+      textLine += ch;
+      if (textLine.length > 4000) textLine = textLine.slice(-100);
+    }
+  }
+  if (textLine.includes('C6> ')) c6Ready = true;
+}
+
+/* ---------------- 接收解析：文本 + 二进制 ACK 混合 ---------------- */
+function onBytes(chunk) {
+  for (let i = 0; i < chunk.length; i++) rxPend.push(chunk[i]);
+  for (;;) {
+    /* 找 0xA5 0x5A */
+    let idx = -1;
+    for (let i = 0; i + 1 < rxPend.length; i++) {
+      if (rxPend[i] === SYNC_H && rxPend[i + 1] === SYNC_L) { idx = i; break; }
+    }
+    if (idx < 0) {
+      let n = rxPend.length;
+      if (n > 0 && rxPend[n - 1] === SYNC_H) n--;      /* 末尾 0xA5 留着等下个字节 */
+      if (n > 0) {
+        feedText(rxPend.slice(0, n));
+        rxPend = rxPend.slice(n);
+      }
+      return;
+    }
+    if (idx > 0) {
+      feedText(rxPend.slice(0, idx));
+      rxPend = rxPend.slice(idx);
+    }
+    if (rxPend.length < 4) return;
+    const len = (rxPend[2] << 8) | rxPend[3];
+    if (len > 104) { feedText(rxPend.slice(0, 1)); rxPend = rxPend.slice(1); continue; }
+    const total = 4 + 1 + len + 2;
+    if (rxPend.length < total) return;
+    const type = rxPend[4];
+    const payload = rxPend.slice(5, 5 + len);
+    const crcRx = (rxPend[5 + len] << 8) | rxPend[6 + len];
+    const crc = crc16(Uint8Array.from([type].concat(payload)));
+    if ((type !== T_ACK && type !== T_NAK) || crc !== crcRx) {
+      /* 不是有效的 ACK 帧 → 当文本处理一个字节 */
+      feedText(rxPend.slice(0, 1));
+      rxPend = rxPend.slice(1);
+      continue;
+    }
+    rxPend = rxPend.slice(total);
+    const seq = (payload[0] << 8) | payload[1];
+    resolveAck(seq, type === T_ACK);
+  }
+}
+
+/* ---------------- ACK 等待 ---------------- */
+function resolveAck(seq, ok) {
+  for (let i = 0; i < ackWaiters.length; i++) {
+    if (ackWaiters[i].seq === seq) {
+      const w = ackWaiters.splice(i, 1)[0];
+      clearTimeout(w.timer);
+      w.resolve(ok ? 'ok' : 'nak');
+      return;
+    }
+  }
+}
+function waitAck(seq, timeoutMs) {
+  return new Promise(resolve => {
+    const w = { seq, resolve, timer: 0 };
+    w.timer = setTimeout(() => {
+      const i = ackWaiters.indexOf(w);
+      if (i >= 0) ackWaiters.splice(i, 1);
+      resolve('timeout');
+    }, timeoutMs);
+    ackWaiters.push(w);
+  });
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* ---------------- 读循环 ---------------- */
+async function readLoop() {
+  try {
+    serialReader = serialPort.readable.getReader();
+    for (;;) {
+      const { value, done } = await serialReader.read();
+      if (done) break;
+      if (value) onBytes(value);
+    }
+  } catch (e) {
+    console.warn('read loop:', e);
+  } finally {
+    try { serialReader.releaseLock(); } catch (e) {}
+  }
+}
+
+/* ---------------- 连接 / 断开 ---------------- */
+async function disconnect() {
+  try { if (serialReader) await serialReader.cancel(); } catch (e) {}
+  try { if (serialWriter) { serialWriter.releaseLock(); serialWriter = null; } } catch (e) {}
+  try { if (serialPort) await serialPort.close(); } catch (e) {}
+  serialPort = null;
+  setConn('未连接', '');
+  $('btnPush').disabled = true;
+}
+
+async function doConnect() {
+  if (!('serial' in navigator)) {
+    alert('当前浏览器不支持 Web Serial。\n请用电脑版 Chrome / Edge（版本 89+）打开本页面。');
+    return;
+  }
+  try {
+    if (serialPort) await disconnect();
+    serialPort = await navigator.serial.requestPort({
+      filters: [{ usbVendorId: 0x1A86, usbProductId: 0x55D3 }, { usbVendorId: 0x303A, usbProductId: 0x1001 }]
+    });
+    await serialPort.open({ baudRate: 115200 });
+    serialWriter = serialPort.writable.getWriter();
+    rxPend = []; textLine = ''; c6Ready = false;
+    readLoop();
+    setConn('已连接，等待 C6…', '');
+    setPushState('已打开串口，等待 C6 启动（USB-C 打开时 C6 可能复位，约 5~8 秒）…');
+    const ok = await waitC6Ready(25000);
+    if (ok) {
+      setConn('已连接 ✔', 'ok');
+      setPushState('C6 已就绪，选好图后点「推图到价签」。');
+      $('btnPush').disabled = !curBits;
+    } else {
+      setConn('已连接（没等到 C6 提示）', 'bad');
+      setPushState('串口打开了，但没等到 "C6> " 提示：确认选的是 ESP32-C6 的串口（CH343 1A86:55D3 或 USB Serial/JTAG 303A:1001），且 C6 里跑的是 esp-c6-single 固件。');
+    }
+  } catch (e) {
+    console.warn(e);
+    if (e && e.name === 'NotFoundError') setPushState('没有选择串口（或没有匹配的 ESP32-C6 串口（CH343 1A86:55D3 或 303A:1001））。');
+    else setPushState('连接失败: ' + (e && e.message ? e.message : e));
+    setConn('未连接', 'bad');
+  }
+}
+
+/* 等 C6 控制台就绪：定时发 s\n（状态查询，会回 "C6> "） */
+async function waitC6Ready(maxMs) {
+  const t0 = performance.now();
+  c6Ready = false;
+  while (performance.now() - t0 < maxMs) {
+    if (c6Ready) return true;
+    try { await serialWriter.write(textEncoder.encode('s\n')); } catch (e) { return false; }
+    await sleep(600);
+  }
+  return c6Ready;
+}
+
+/* ---------------- 发帧并等 ACK ---------------- */
+async function sendWait(type, payload, expectSeq, timeoutMs, retries) {
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    const waiter = waitAck(expectSeq, timeoutMs);
+    try {
+      await serialWriter.write(makeFrame(type, payload));
+    } catch (e) {
+      console.warn(e);
+      return false;
+    }
+    const r = await waiter;
+    if (r === 'ok') return true;
+    if (r === 'nak') return false;
+    /* timeout -> retry */
+  }
+  return false;
+}
+
+/* ---------------- 推图 ---------------- */
+async function doPush() {
+  if (!serialWriter || !curBits) return;
+  if (busy) return;
+  busy = true;
+  $('btnPush').disabled = true;
+
+  const bits = curBits.slice();
+  const prog = $('prog');
+  prog.max = N_CHUNKS; prog.value = 0;
+
+  try {
+    setPushState('① START: 总长 ' + bits.length + ' 字节…');
+    const startPay = new Uint8Array([(bits.length >> 8) & 0xFF, bits.length & 0xFF]);
+    const okStart = await sendWait(T_START, startPay, 0xFFFF, 20000, 3);
+    if (!okStart) {
+      setPushState('✘ START 无 ACK：检查 C6 是否正常（可发 s 看状态 / r 重启 C6）。');
+      return;
+    }
+
+    for (let seq = 0; seq < N_CHUNKS; seq++) {
+      const chunk = bits.subarray(seq * CHUNK, Math.min(bits.length, (seq + 1) * CHUNK));
+      const n = chunk.length;
+      const blk = new Uint8Array(3 + n);      /* SEQ_H SEQ_L LEN DATA.. */
+      blk[0] = (seq >> 8) & 0xFF;
+      blk[1] = seq & 0xFF;
+      blk[2] = n;
+      blk.set(chunk, 3);
+      const c = crc16(blk.subarray(0, 3 + n));
+      const pay = new Uint8Array(3 + n + 2);
+      pay.set(blk, 0);
+      pay[3 + n] = (c >> 8) & 0xFF;
+      pay[4 + n] = c & 0xFF;
+
+      const ok = await sendWait(T_DATA, pay, seq, 800, 3);
+      if (!ok) {
+        setPushState('✘ DATA 块 ' + seq + ' 无 ACK（第 ' + (seq + 1) + '/' + N_CHUNKS + ' 块）。可重新点「推图到价签」再试。');
+        return;
+      }
+      prog.value = seq + 1;
+      setPushState('② 发送数据块 ' + (seq + 1) + ' / ' + N_CHUNKS);
+    }
+
+    setPushState('③ END: 等 C6 确认…');
+    const okEnd = await sendWait(T_END, new Uint8Array(0), 0xFFFF, 1500, 3);
+    if (!okEnd) {
+      setPushState('✘ END 无 ACK。可重新点「推图到价签」再试。');
+      return;
+    }
+    setPushState('✔ 上传完成，C6 正用 802.15.4 推给节点（约 4 秒），刷屏 ~3 秒…');
+    appendLog('[网页] 上传完成，等待 C6 推图日志…\n');
+  } finally {
+    busy = false;
+    $('btnPush').disabled = !(serialWriter && curBits);
+  }
+}
+
+/* ============================================================================
+ * 事件绑定
+ * ========================================================================== */
+$('file').addEventListener('change', e => { loadImageFile(e.target.files[0]); });
+const dz = $('dropzone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+dz.addEventListener('drop', e => {
+  e.preventDefault(); dz.classList.remove('drag');
+  if (e.dataTransfer.files && e.dataTransfer.files.length) loadImageFile(e.dataTransfer.files[0]);
+});
+
+$('rotL').addEventListener('click', () => { if (!img) return; rotation = (rotation + 270) % 360; rebuildRotated(); });
+$('rotR').addEventListener('click', () => { if (!img) return; rotation = (rotation + 90) % 360; rebuildRotated(); });
+$('rot180').addEventListener('click', () => { if (!img) return; rotation = (rotation + 180) % 360; rebuildRotated(); });
+$('cropReset').addEventListener('click', () => { if (img) resetCrop(); });
+
+for (const id of ['mode', 'thr', 'contrast', 'bright']) {
+  $(id).addEventListener('input', () => {
+    $('thrVal').textContent = $('thr').value;
+    $('contrastVal').textContent = $('contrast').value + '%';
+    $('brightVal').textContent = $('bright').value;
+    if (rotCv && crop) updatePreview();
+  });
+}
+
+$('btnConnect').addEventListener('click', doConnect);
+$('btnPush').addEventListener('click', doPush);
+
+/* 串口被拔掉 */
+if ('serial' in navigator) {
+  navigator.serial.addEventListener('disconnect', e => {
+    if (serialPort && e.target === serialPort) {
+      disconnect();
+      setPushState('串口已断开');
+    }
+  });
+}
+
+/* 初始状态 */
+drawEdit();
+appendLog('等待：选择图片 → 裁剪/旋转 → 预览 → 连接 C6 串口 → 推图\n');
+})();
+</script>
+</body>
+</html>

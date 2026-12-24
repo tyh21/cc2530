@@ -1,0 +1,39 @@
+# ============================================================================
+# s3_pusher —— ESP32-S3 控制 ESP32-C6 推图（pic_link 上位机）
+#   板子: ATC1441 S3_C6_NanoAP（S3 主控 + C6 802.15.4 电台）
+#   S3 --UART1(A5 5A 帧, 115200)--> C6 --802.15.4--> CC2530 节点(blozi420)
+# ============================================================================
+
+# 目标芯片
+CONFIG_IDF_TARGET="esp32s3"
+
+# 模组 ESP32-S3-WROOM-1-N16R8 = 16MB flash
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
+
+# 主控台走芯片自带 USB Serial/JTAG（USB-C 接 PC -> COM 口，printf + 命令输入共用）
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# 1ms tick：协议里的超时按 ms 算更准
+CONFIG_FREERTOS_HZ=1000
+
+# ---- S3 <-> C6 协议串口 UART1（NanoAP 板内已连好）----
+#   S3 GPIO14 (TX) -> C6 GPIO2 (C6 UART1 RX)
+#   S3 GPIO13 (RX) <- C6 GPIO3 (C6 UART1 TX)
+CONFIG_PL_UART_BAUD=115200
+CONFIG_PL_UART_TX_GPIO=14
+CONFIG_PL_UART_RX_GPIO=13
+
+# ---- 停等重发参数（与 pic_push_420.py 一致）----
+CONFIG_PL_RETRIES=3
+CONFIG_PL_ACK_TIMEOUT_MS=500
+CONFIG_PL_START_TIMEOUT_MS=20000
+
+# ---- C6 日志转发: C6 UART0(GPIO16/17) <-> S3 调试串口 UART2(GPIO12/11) ----
+CONFIG_PL_C6_LOG_FORWARD=y
+CONFIG_PL_LOG_UART_TX_GPIO=11
+CONFIG_PL_LOG_UART_RX_GPIO=12
+
+# ---- 上电自动推一次演示图 ----
+CONFIG_PL_AUTO_PUSH=y

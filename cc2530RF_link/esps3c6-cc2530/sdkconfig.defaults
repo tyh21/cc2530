@@ -1,0 +1,35 @@
+# ============================================================================
+# esps3c6-cc2530  —  ESP32-C6 自定义 802.15.4 电台固件 (pic_link 协议)
+#   板子: ATC1441 S3_C6_NanoAP (ESP32-S3 主机 + ESP32-C6 电台)
+#   用途: 替代 cc2530_RF_link/cc2530_LG213 里 CC2530 网关的射频转发部分
+# ============================================================================
+
+# 目标芯片（不写的话需要先 idf.py set-target esp32c6，写了可以直接 build）
+CONFIG_IDF_TARGET="esp32c6"
+
+# ---- IEEE 802.15.4 协议栈 ----
+CONFIG_IEEE802154_ENABLED=y
+
+# ---- C6 模组 ESP32-C6-WROOM-1-N8 = 8MB flash ----
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
+
+# ---- 1ms tick：协议里的 vTaskDelay(2ms) / 串口超时按 ms 算更准 ----
+CONFIG_FREERTOS_HZ=1000
+
+# ---- pic_link 网关默认参数（与 cc2530_RF_link/pl_proto.h 一致）----
+CONFIG_PL_CHANNEL=20
+CONFIG_PL_PAN_ID=0xCAFE
+CONFIG_PL_ADDR_GATEWAY=0x1213
+CONFIG_PL_NODE_ADDR_1=0xB420
+CONFIG_PL_NODE_ADDR_2=0x0
+CONFIG_PL_NODE_ADDR_3=0x0
+CONFIG_PL_NODE_ADDR_4=0x0
+
+# ---- S3 <-> C6 协议串口（NanoAP 板内已连好：S3 GPIO14→C6 GPIO2，C6 GPIO3→S3 GPIO13）----
+CONFIG_PL_UART_BAUD=115200
+CONFIG_PL_UART_TX_GPIO=3
+CONFIG_PL_UART_RX_GPIO=2
+
+# ---- 发射功率（dBm）----
+CONFIG_PL_TX_POWER_DBM=0

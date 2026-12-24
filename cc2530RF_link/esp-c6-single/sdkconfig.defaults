@@ -1,0 +1,49 @@
+# ============================================================================
+# esp-c6-single  —  单个 ESP32-C6 的 pic_link 网关 + 推图机
+#   PC 浏览器 --USB-C(USB Serial/JTAG)--> ESP32-C6 --802.15.4--> CC2530 节点
+# ============================================================================
+
+# 目标芯片
+CONFIG_IDF_TARGET="esp32c6"
+
+# ---- IEEE 802.15.4 协议栈 ----
+CONFIG_IEEE802154_ENABLED=y
+
+# ---- C6 模组 ESP32-C6-WROOM-1-N8 = 8MB flash ----
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
+
+# ---- 控制台 / 收图走 UART0（GPIO16 TX / GPIO17 RX，板载 CH343 USB-UART）----
+# 若板子插的是 ESP32-C6 自带 USB Serial/JTAG 口：
+#   改 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y + CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+#   并在 menuconfig 里把 PL_LINK_TRANSPORT 选成 PL_LINK_USBJTAG
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+CONFIG_PL_LINK_UART0=y
+
+# ---- 1ms tick：协议里的 vTaskDelay / 超时按 ms 算更准 ----
+CONFIG_FREERTOS_HZ=1000
+
+# ---- pic_link 网关默认参数（与 cc2530_RF_link/pl_proto.h 一致）----
+CONFIG_PL_CHANNEL=20
+CONFIG_PL_PAN_ID=0xCAFE
+CONFIG_PL_ADDR_GATEWAY=0x1213
+CONFIG_PL_NODE_ADDR_1=0xB420
+CONFIG_PL_NODE_ADDR_2=0x0
+CONFIG_PL_NODE_ADDR_3=0x0
+CONFIG_PL_NODE_ADDR_4=0x0
+
+# ---- 发射功率（dBm）----
+CONFIG_PL_TX_POWER_DBM=0
+
+# ---- 本地自推（内嵌演示图）----
+CONFIG_PL_RETRIES=3
+CONFIG_PL_AUTO_PUSH=y
+
+# ---- DATA 块间节拍 + 抗丢包（2026-12-24 实测稳定：连续 6 次全出图）----
+#   pace 25ms：单 C6 直连无串口限速，节点单缓冲需要放慢
+#   start wait 1500ms：节点收到 START 后先擦 4 个 Flash 扇区
+#   data repeat 2：每块盲发 2 次，节点去重后等价于补一次
+CONFIG_PL_CHUNK_PACE_MS=25
+CONFIG_PL_START_WAIT_MS=1500
+CONFIG_PL_DATA_REPEAT=2

@@ -1,0 +1,72 @@
+menu "pic_link S3 image pusher (ESP32-S3)"
+
+    comment "--- S3 <-> C6 协议串口 (UART1) ---"
+
+    config PL_UART_BAUD
+        int "Protocol UART baud rate"
+        default 115200
+        help
+            与 C6 侧 CONFIG_PL_UART_BAUD 一致（默认 115200）。
+
+    config PL_UART_TX_GPIO
+        int "Protocol UART TX GPIO (S3 -> C6 RX)"
+        default 14
+        help
+            NanoAP 板上 S3 GPIO14 接 C6 GPIO2（C6 UART1 RX / 协议串口收）。
+
+    config PL_UART_RX_GPIO
+        int "Protocol UART RX GPIO (C6 TX -> S3)"
+        default 13
+        help
+            NanoAP 板上 S3 GPIO13 接 C6 GPIO3（C6 UART1 TX / 协议串口发）。
+
+    comment "--- 停等 ACK 超时 / 重发（与 pic_push_420.py 一致）---"
+
+    config PL_RETRIES
+        int "Frame retry count"
+        default 3
+        help
+            单帧等 ACK 超时后重发次数（DATA/END/START 都用这个值）。
+
+    config PL_ACK_TIMEOUT_MS
+        int "DATA / END ACK timeout (ms)"
+        default 500
+
+    config PL_START_TIMEOUT_MS
+        int "START ACK timeout (ms)"
+        default 20000
+        help
+            和 pic_push 一样给得较长（START 后 C6 要先给节点发 RF 并等 MAC ACK）。
+
+    comment "--- C6 日志转发 (C6 UART0 -> S3 调试串口 -> USB 控制台) ---"
+
+    config PL_C6_LOG_FORWARD
+        bool "Forward C6 UART0 log to USB console"
+        default y
+        help
+            C6 的 ESP_LOG 走 UART0（GPIO16=TX / GPIO17=RX），板上接 S3 GPIO12/11。
+            打开后 C6 的 [GW] 日志会以 [C6] 前缀打到 USB 控制台。
+
+    config PL_LOG_UART_TX_GPIO
+        int "S3 debug UART TX GPIO"
+        default 11
+        depends on PL_C6_LOG_FORWARD
+        help
+            S3 GPIO11 (TX) -> C6 GPIO17 (C6 UART0 RX)。
+
+    config PL_LOG_UART_RX_GPIO
+        int "S3 debug UART RX GPIO"
+        default 12
+        depends on PL_C6_LOG_FORWARD
+        help
+            S3 GPIO12 (RX) <- C6 GPIO16 (C6 UART0 TX)。
+
+    comment "--- 启动行为 ---"
+
+    config PL_AUTO_PUSH
+        bool "Auto push demo image after boot"
+        default y
+        help
+            上电后 2 秒自动把内嵌演示图推一遍（START -> DATA x157 -> END）。
+
+endmenu

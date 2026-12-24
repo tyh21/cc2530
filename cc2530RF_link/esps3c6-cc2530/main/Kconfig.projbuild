@@ -1,0 +1,72 @@
+menu "pic_link 802.15.4 gateway (ESP32-C6)"
+
+    comment "--- 802.15.4 网络参数（必须与 CC2530 节点侧 fs 一致）---"
+
+    config PL_CHANNEL
+        int "802.15.4 channel"
+        range 11 26
+        default 20
+        help
+            2.4GHz 802.15.4 信道。CC2530 节点用的是 ch20 (2445 MHz)。
+
+    config PL_PAN_ID
+        hex "PAN ID"
+        default 0xCAFE
+        help
+            BasicRF 里 rf.panId。
+
+    config PL_ADDR_GATEWAY
+        hex "This gateway short address (C6)"
+        default 0x1213
+        help
+            本机（C6）的 802.15.4 短地址，填 CC2530 网关原本的地址 0x1213。
+
+    config PL_NODE_ADDR_1
+        hex "Target node 1 short address (0 = unused)"
+        default 0xB420
+        help
+            向下转发的目标节点短地址。CC2530 网关目前只发给 420 节点 0xB420；
+            要同时发给别的节点就把 2/3/4 填上（0 表示未用）。
+            例：blozi290 = 0xB290，LG290 = 0x1290。
+
+    config PL_NODE_ADDR_2
+        hex "Target node 2 short address (0 = unused)"
+        default 0x0
+
+    config PL_NODE_ADDR_3
+        hex "Target node 3 short address (0 = unused)"
+        default 0x0
+
+    config PL_NODE_ADDR_4
+        hex "Target node 4 short address (0 = unused)"
+        default 0x0
+
+    comment "--- S3 <-> C6 协议串口 (UART1) ---"
+
+    config PL_UART_BAUD
+        int "Protocol UART baud rate"
+        default 115200
+        help
+            与 PC 端 pic_push 工具用的 115200 保持一致；
+            如果 S3 侧只是转发，也可以用更高的波特率。
+
+    config PL_UART_TX_GPIO
+        int "Protocol UART TX GPIO (C6 -> S3)"
+        default 3
+        help
+            NanoAP 板上 C6 GPIO3 接 S3 GPIO13（S3 的协议串口 RX）。
+
+    config PL_UART_RX_GPIO
+        int "Protocol UART RX GPIO (S3 -> C6)"
+        default 2
+        help
+            NanoAP 板上 C6 GPIO2 接 S3 GPIO14（S3 的协议串口 TX）。
+
+    comment "--- 射频 ---"
+
+    config PL_TX_POWER_DBM
+        int "802.15.4 TX power (dBm)"
+        range -24 20
+        default 0
+
+endmenu

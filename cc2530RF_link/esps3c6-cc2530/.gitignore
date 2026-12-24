@@ -1,0 +1,5 @@
+build/
+sdkconfig
+sdkconfig.old
+s3_flasher/.pio/
+s3_flasher/.vscode/
